@@ -4,6 +4,10 @@
 node_modules/
 dist/
 uploads/
+.next/
+out/
+*.tsbuildinfo
+storage/cv/
 **/node_modules/
 **/dist/
 **/uploads/
