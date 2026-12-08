@@ -1,14 +1,30 @@
-import mongoose from "mongoose";
-import Asset from "@/server/models/Asset";
-import Transaction from "@/server/models/Transaction";
 import { authenticateRequest, errorResponse } from "@/server/auth";
-import { connectToDatabase } from "@/server/db";
+import { getSupabaseAdmin } from "@/server/supabase";
+import { mapTransaction } from "@/server/mappers";
 
-const getBalanceImpact = (type, amount) =>
-  type === "income" ? amount : -amount;
+const selectColumns =
+  "id, type, description, amount, asset_id, user_id, date, created_at, updated_at, assets:asset_id (id, name, balance, user_id)";
 
-const httpError = (status, message) =>
-  Object.assign(new Error(message), { status });
+function mapRpcError(error) {
+  const msg = error?.message || "Unexpected error";
+  if (msg.includes("Transaction not found") || msg.includes("Asset not found")) {
+    return { status: 404, msg };
+  }
+  if (
+    msg.includes("Invalid transaction type") ||
+    msg.includes("Amount must be greater than zero") ||
+    msg.includes("Invalid transaction id") ||
+    msg.includes("Invalid asset id")
+  ) {
+    return { status: 400, msg };
+  }
+  return { status: 500, msg };
+}
+
+function pickRpcRow(data) {
+  if (Array.isArray(data)) return data[0] ?? null;
+  return data ?? null;
+}
 
 export async function PUT(request, { params }) {
   const auth = authenticateRequest(request);
@@ -21,10 +37,11 @@ export async function PUT(request, { params }) {
   } catch {
     return Response.json({ msg: "Invalid request body" }, { status: 400 });
   }
+
   const { type, assetId, description } = body;
   const amount = Number(body.amount);
 
-  if (!mongoose.Types.ObjectId.isValid(id)) {
+  if (!id) {
     return Response.json({ msg: "Invalid transaction id" }, { status: 400 });
   }
   if (!["income", "expense"].includes(type)) {
@@ -36,66 +53,40 @@ export async function PUT(request, { params }) {
       { status: 400 }
     );
   }
-  if (!mongoose.Types.ObjectId.isValid(assetId)) {
+  if (!assetId) {
     return Response.json({ msg: "Invalid asset id" }, { status: 400 });
   }
 
-  let session;
   try {
-    await connectToDatabase();
-    session = await mongoose.startSession();
-    let updatedTransaction;
-
-    await session.withTransaction(async () => {
-      const transaction = await Transaction.findOne({
-        _id: id,
-        userId: auth.user.id,
-      }).session(session);
-      if (!transaction) throw httpError(404, "Transaction not found");
-
-      const targetAsset = await Asset.findOne({
-        _id: assetId,
-        userId: auth.user.id,
-      }).session(session);
-      if (!targetAsset) throw httpError(404, "Asset not found");
-
-      const oldImpact = getBalanceImpact(transaction.type, transaction.amount);
-      const newImpact = getBalanceImpact(type, amount);
-      const sameAsset = transaction.assetId.toString() === targetAsset._id.toString();
-
-      if (sameAsset) {
-        targetAsset.balance += newImpact - oldImpact;
-      } else {
-        const oldAsset = await Asset.findOne({
-          _id: transaction.assetId,
-          userId: auth.user.id,
-        }).session(session);
-
-        if (oldAsset) {
-          oldAsset.balance -= oldImpact;
-          await oldAsset.save({ session });
-        }
-        targetAsset.balance += newImpact;
-      }
-
-      await targetAsset.save({ session });
-      transaction.type = type;
-      transaction.assetId = targetAsset._id;
-      transaction.description =
-        typeof description === "string" ? description : "";
-      transaction.amount = amount;
-      await transaction.save({ session });
-
-      updatedTransaction = await Transaction.findById(transaction._id)
-        .populate("assetId")
-        .session(session);
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase.rpc("update_transaction_and_adjust_balance", {
+      p_user_id: auth.user.id,
+      p_transaction_id: id,
+      p_asset_id: assetId,
+      p_type: type,
+      p_amount: amount,
+      p_description: typeof description === "string" ? description : "",
     });
 
-    return Response.json(updatedTransaction);
+    if (error) {
+      const mapped = mapRpcError(error);
+      return Response.json({ msg: mapped.msg }, { status: mapped.status });
+    }
+
+    const row = pickRpcRow(data);
+    const txId = row?.id || id;
+
+    const { data: full, error: fetchError } = await supabase
+      .from("transactions")
+      .select(selectColumns)
+      .eq("id", txId)
+      .eq("user_id", auth.user.id)
+      .single();
+
+    if (fetchError) throw fetchError;
+    return Response.json(mapTransaction(full));
   } catch (error) {
     return errorResponse(error);
-  } finally {
-    if (session) await session.endSession();
   }
 }
 
@@ -104,41 +95,24 @@ export async function DELETE(request, { params }) {
   if (auth.response) return auth.response;
 
   const { id } = await params;
-  if (!mongoose.Types.ObjectId.isValid(id)) {
+  if (!id) {
     return Response.json({ msg: "Invalid transaction id" }, { status: 400 });
   }
 
-  let session;
   try {
-    await connectToDatabase();
-    session = await mongoose.startSession();
-    await session.withTransaction(async () => {
-      const transaction = await Transaction.findOne({
-        _id: id,
-        userId: auth.user.id,
-      }).session(session);
-      if (!transaction) throw httpError(404, "Transaction not found");
-
-      const asset = await Asset.findOne({
-        _id: transaction.assetId,
-        userId: auth.user.id,
-      }).session(session);
-
-      if (asset) {
-        asset.balance -= getBalanceImpact(transaction.type, transaction.amount);
-        await asset.save({ session });
-      }
-
-      await Transaction.deleteOne({
-        _id: transaction._id,
-        userId: auth.user.id,
-      }).session(session);
+    const supabase = getSupabaseAdmin();
+    const { error } = await supabase.rpc("delete_transaction_and_adjust_balance", {
+      p_user_id: auth.user.id,
+      p_transaction_id: id,
     });
+
+    if (error) {
+      const mapped = mapRpcError(error);
+      return Response.json({ msg: mapped.msg }, { status: mapped.status });
+    }
 
     return Response.json({ msg: "Transaction deleted" });
   } catch (error) {
     return errorResponse(error);
-  } finally {
-    if (session) await session.endSession();
   }
 }

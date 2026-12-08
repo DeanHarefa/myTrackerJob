@@ -12,3 +12,6 @@ storage/cv/
 **/dist/
 **/uploads/
 .mcp.json
+
+# local migration exports (may contain personal data)
+migration/

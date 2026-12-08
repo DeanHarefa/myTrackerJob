@@ -1,17 +1,23 @@
-import Asset from "@/server/models/Asset";
-import { authenticateRequest, errorResponse } from "@/server/auth";
-import { connectToDatabase } from "@/server/db";
+﻿import { authenticateRequest, errorResponse } from "@/server/auth";
+import { getSupabaseAdmin } from "@/server/supabase";
+import { mapAsset } from "@/server/mappers";
+
+const selectColumns = "id, name, balance, user_id, created_at, updated_at";
 
 export async function GET(request) {
   const auth = authenticateRequest(request);
   if (auth.response) return auth.response;
 
   try {
-    await connectToDatabase();
-    const assets = await Asset.find({ userId: auth.user.id }).sort({
-      createdAt: 1,
-    });
-    return Response.json(assets);
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from("assets")
+      .select(selectColumns)
+      .eq("user_id", auth.user.id)
+      .order("created_at", { ascending: true });
+
+    if (error) throw error;
+    return Response.json((data || []).map(mapAsset));
   } catch (error) {
     return errorResponse(error);
   }
@@ -23,10 +29,20 @@ export async function POST(request) {
 
   try {
     const body = await request.json();
-    await connectToDatabase();
-    const asset = new Asset({ name: body.name, userId: auth.user.id });
-    await asset.save();
-    return Response.json(asset);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) {
+      return Response.json({ msg: "Asset name is required" }, { status: 400 });
+    }
+
+    const supabase = getSupabaseAdmin();
+    const { data, error } = await supabase
+      .from("assets")
+      .insert({ name, user_id: auth.user.id, balance: 0 })
+      .select(selectColumns)
+      .single();
+
+    if (error) throw error;
+    return Response.json(mapAsset(data));
   } catch (error) {
     return errorResponse(error);
   }

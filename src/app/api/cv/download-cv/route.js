@@ -1,35 +1,58 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { authenticateRequest } from "@/server/auth";
+﻿import { authenticateRequest } from "@/server/auth";
+import { getSupabaseAdmin } from "@/server/supabase";
 
 export const runtime = "nodejs";
 
-const uploadDirectory = path.join(process.cwd(), "storage", "cv");
+const BUCKET = process.env.SUPABASE_CV_BUCKET || "cv";
 
 export async function GET(request) {
   const auth = authenticateRequest(request);
   if (auth.response) return auth.response;
 
   try {
-    const filename = (await readFile(
-      path.join(uploadDirectory, "latestCV.txt"),
-      "utf8"
-    )).trim();
-    if (!filename || path.basename(filename) !== filename) {
+    const supabase = getSupabaseAdmin();
+
+    // read pointer
+    const { data: pointerFile, error: pointerError } = await supabase.storage
+      .from(BUCKET)
+      .download(`${auth.user.id}/latest.txt`);
+
+    let objectPath = null;
+    if (!pointerError && pointerFile) {
+      objectPath = (await pointerFile.text()).trim();
+    }
+
+    // fallback: find latest.* in folder
+    if (!objectPath) {
+      const { data: list } = await supabase.storage.from(BUCKET).list(auth.user.id);
+      const latest = (list || []).find((item) => item.name.startsWith("latest.") && item.name !== "latest.txt");
+      if (latest) objectPath = `${auth.user.id}/${latest.name}`;
+    }
+
+    if (!objectPath) {
       return Response.json({ message: "No CV found" }, { status: 404 });
     }
 
-    const file = await readFile(path.join(uploadDirectory, filename));
-    return new Response(file, {
+    const { data, error } = await supabase.storage.from(BUCKET).download(objectPath);
+    if (error || !data) {
+      return Response.json({ message: "No CV found" }, { status: 404 });
+    }
+
+    const ext = objectPath.includes(".") ? objectPath.split(".").pop() : "pdf";
+    const contentType =
+      ext === "pdf" ? "application/pdf" :
+      ext === "doc" ? "application/msword" :
+      ext === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" :
+      "application/octet-stream";
+
+    const bytes = Buffer.from(await data.arrayBuffer());
+    return new Response(bytes, {
       headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": 'attachment; filename="LatestCV.pdf"',
+        "Content-Type": contentType,
+        "Content-Disposition": `attachment; filename="LatestCV.${ext}"`,
       },
     });
   } catch (error) {
-    if (error?.code === "ENOENT") {
-      return Response.json({ message: "No CV found" }, { status: 404 });
-    }
     console.error("CV download failed:", error);
     return Response.json({ message: "Download error" }, { status: 500 });
   }

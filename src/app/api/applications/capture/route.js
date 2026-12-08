@@ -1,6 +1,9 @@
-import Application from "@/server/models/Application";
 import { authenticateRequest, errorResponse } from "@/server/auth";
-import { connectToDatabase } from "@/server/db";
+import { getSupabaseAdmin } from "@/server/supabase";
+import { mapApplication } from "@/server/mappers";
+
+const selectColumns =
+  "id, company, position, link, application_source, status, bookmarked, notes, start_date, status_updated_at, user_id, created_at, updated_at";
 
 export async function POST(request) {
   const auth = authenticateRequest(request);
@@ -22,27 +25,37 @@ export async function POST(request) {
       return Response.json({ msg: "Invalid application date" }, { status: 400 });
     }
 
-    await connectToDatabase();
-    const existing = await Application.findOne({ userId: auth.user.id, link });
+    const supabase = getSupabaseAdmin();
+
+    const { data: existing, error: existingError } = await supabase
+      .from("applications")
+      .select(selectColumns)
+      .eq("user_id", auth.user.id)
+      .eq("link", link)
+      .maybeSingle();
+
+    if (existingError) throw existingError;
     if (existing) {
-      return Response.json({ application: existing, duplicate: true });
+      return Response.json({ application: mapApplication(existing), duplicate: true });
     }
 
-    const application = new Application({
-      company,
-      position,
-      link,
-      applicationSource,
-      startDate: appliedAt,
-      status: "Sedang diproses",
-      statusUpdatedAt: null,
-      userId: auth.user.id,
-    });
-    await application.save();
-    return Response.json(
-      { application, duplicate: false },
-      { status: 201 }
-    );
+    const { data, error } = await supabase
+      .from("applications")
+      .insert({
+        company,
+        position,
+        link,
+        application_source: applicationSource ?? "Other",
+        start_date: appliedAt.toISOString(),
+        status: "Sedang diproses",
+        status_updated_at: null,
+        user_id: auth.user.id,
+      })
+      .select(selectColumns)
+      .single();
+
+    if (error) throw error;
+    return Response.json({ application: mapApplication(data), duplicate: false }, { status: 201 });
   } catch (error) {
     return errorResponse(error);
   }
