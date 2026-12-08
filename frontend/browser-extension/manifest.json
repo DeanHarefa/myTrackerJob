@@ -1,0 +1,39 @@
+{
+  "manifest_version": 3,
+  "name": "MyTracker Job Application Capture",
+  "version": "1.0.0",
+  "description": "Simpan lamaran Jobstreet, LinkedIn, Dealls, dan Kalibrr ke MyTracker.",
+  "permissions": ["storage", "scripting", "tabs"],
+  "host_permissions": [
+    "*://*.jobstreet.co.id/*",
+    "*://*.jobstreet.com/*",
+    "*://*.linkedin.com/*",
+    "*://*.dealls.com/*",
+    "*://*.kalibrr.com/*"
+  ],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "MyTracker Job Capture",
+    "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.jobstreet.co.id/*",
+        "*://*.jobstreet.com/*",
+        "*://*.linkedin.com/*",
+        "*://*.dealls.com/*",
+        "*://*.kalibrr.com/*"
+      ],
+      "js": ["capture.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

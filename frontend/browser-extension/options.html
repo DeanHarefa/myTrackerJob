@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pengaturan MyTracker Job Capture</title>
+    <style>
+      body {
+        font: 16px Arial, sans-serif;
+        margin: 32px auto;
+        max-width: 640px;
+        padding: 0 20px;
+      }
+      input {
+        box-sizing: border-box;
+        margin: 8px 0 12px;
+        padding: 10px;
+        width: 100%;
+      }
+      button {
+        cursor: pointer;
+        padding: 10px 14px;
+      }
+      #status {
+        min-height: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Hubungkan Job Tracker</h1>
+    <p>
+      Masukkan alamat halaman MyTracker, misalnya
+      <code>http://localhost:5173</code>. Lamaran yang terdeteksi akan menunggu
+      hingga halaman Job Tracker dibuka dan Anda sudah login.
+    </p>
+    <label for="trackerOrigin">Alamat Job Tracker</label>
+    <input id="trackerOrigin" type="url" placeholder="https://mytracker.example" />
+    <button id="save">Simpan dan Hubungkan</button>
+    <p id="status" role="status"></p>
+    <script src="options.js"></script>
+  </body>
+</html>
